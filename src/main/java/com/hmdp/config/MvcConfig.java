@@ -26,7 +26,7 @@ public class MvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new RefreshTokenInterceptor(stringRedisTemplate))
+        registry.addInterceptor(new LoginInterceptor(stringRedisTemplate))
                 .excludePathPatterns(
                         "/shop/**",
                         "/voucher/**",
@@ -34,11 +34,11 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/upload/**",
                         "/blog/hot",
                         "/user/code",
-                        "/user/login"
-                     /*   "/test/batchToken"*/
+                        "/user/login",
+                        "/test/batchToken"
                 ).order(1);
 
-        registry.addInterceptor(new LoginInterceptor(stringRedisTemplate)).addPathPatterns("/**")/*.excludePathPatterns("test/batchToken")*/.order(0);
+        registry.addInterceptor(new RefreshTokenInterceptor(stringRedisTemplate)).addPathPatterns("/**").excludePathPatterns("test/batchToken").order(0);
     }
 
 

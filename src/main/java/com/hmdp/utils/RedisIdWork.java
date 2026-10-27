@@ -38,7 +38,7 @@ public class RedisIdWork {
 
         //2.生成序列号
         String format = date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
-        long count=stringRedisTemplate.opsForValue().increment("icr"+keyPreFix+format);
+        long count=stringRedisTemplate.opsForValue().increment("icr:"+keyPreFix+format);
 
         //3.拼接
         return timeStamp<<32|count;

@@ -4,6 +4,7 @@ import ch.qos.logback.core.util.TimeUtil;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.db.nosql.redis.RedisDS;
 import cn.hutool.json.JSONUtil;
+import com.hmdp.config.RabbitMQConfig;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
@@ -17,6 +18,7 @@ import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
@@ -29,10 +31,7 @@ import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.Lock;
 
@@ -60,10 +59,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     RedissonClient redissonClient;
 
-    //提前获取代理对象
-    IVoucherOrderService proxy;
+    @Resource
+    RabbitTemplate rabbitTemplate;
 
 
+
+    //加载lua脚本
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
 
     static {
@@ -72,150 +73,56 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         UNLOCK_SCRIPT.setResultType(Long.class);
     }
 
- /*   //阻塞队列
-    private BlockingQueue<VoucherOrder> orderTasks = new ArrayBlockingQueue<>(1024 * 1024);*/
-    //线程池
-    private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
-
-    @PostConstruct
-    private void init() {
-        SECKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
-    }
-
-    //线程任务
-    private class VoucherOrderHandler implements Runnable {
-
-        @Override
-        public void run() {
-            String quenueName="stream.orders";
-            while (true) {
-                try {
-
-                    //1.读取消息队列 XREADGROUP GROUP g1 c1 COUNT 1  STREAMS stream.orders >(>代表读取下一个未消费的信息)
-                         //Empty代表没有阻塞   如果Stream没有新消息，就立刻返回空列表
-                    List<MapRecord<String, Object, Object>> result = stringRedisTemplate.opsForStream().read(
-                            Consumer.from("g1", "c1"),
-                            StreamReadOptions.empty().count(1),
-                            //lastConsumed代表> 读取下一个未消费的信息
-                            StreamOffset.create(quenueName, ReadOffset.lastConsumed()));
-                    //2.判断是否有信息
-
-                    if(result==null||result.isEmpty()){
-                        //2.2没有就countinue 执行下一次循环
-                        continue;
-                    }
-                       //2.1有就提交
-                    MapRecord<String, Object, Object> record = result.get(0);
-                    Map<Object, Object> map = record.getValue();
-                    VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(map, new VoucherOrder(), true);
-
-                    //上传订单后ack确认
-                    handleVoucherOrder(voucherOrder);
-
-                    //3.确认ACK消息 XACK stream.orders g1 id
-                    stringRedisTemplate.opsForStream().acknowledge(quenueName,"g1",record.getId());
-                    //3.1如果确认失败就报错 执行penidnglist操作
-
-
-                } catch (Exception e) {
-                    //捕获 Exception，记日志，别抛出。这样单个订单处理失败，不会影响后续订单。
-                    log.error("处理订单异常", e);
-                    handlePendingList();
-                }
-            }
-        }
-
-        private void handlePendingList(){
-            try {
-                while (true) {
-                    //1.读取PENDINGLIST XREADGROUP GROUP g1 c1 COUNT 1 BLOCK 2000 STREAMS stream.orders 0
-                    //Empty代表没有阻塞   如果Stream没有新消息，就立刻返回空列表
-                    String quenueName = "stream.orders";
-                    List<MapRecord<String, Object, Object>> result = stringRedisTemplate.opsForStream().read(
-                            Consumer.from("g1", "c1"),
-                            StreamReadOptions.empty().count(1).block(Duration.ofSeconds(2)),
-                            //lastConsumed代表> 读取下一个未消费的信息
-                            StreamOffset.create(quenueName, ReadOffset.from("0")));
-                    //2.判断是否有信息
-
-                    if (result == null || result.isEmpty()) {
-                        //2.2读到空就break，结束循环，执行上面的主循环，读取新的消息
-                       break;
-                    }
-                    //2.1有就提交
-                    MapRecord<String, Object, Object> record = result.get(0);
-                    Map<Object, Object> map = record.getValue();
-                    VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(map, new VoucherOrder(), true);
-                    handleVoucherOrder(voucherOrder);
-
-
-                    //3.确认ACK消息 XACK stream.orders g1 id
-                    stringRedisTemplate.opsForStream().acknowledge(quenueName, "g1", record.getId());
-                    //3.1如果确认失败就报错
-
-                }
-            } catch (Exception e) {
-                //打印错误信息即可，不需要递归，因为一旦上面try的代码块抛了异常，就会打印错误信息再次执行循环，直到pendinglist为空
-                log.error("处理pending订单异常",e);
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException ex) {
-                    e.printStackTrace();
-                }
-            }
-        }
-
-
-
-
-     /*   @Override
-        public void run() {
-            while (true) {
-                try {
-                    //从队列取出voucherOrder
-                    VoucherOrder voucherOrder = orderTasks.take();
-                    //
-                    handleVoucherOrder(voucherOrder);
-
-                } catch (InterruptedException e) {
-                    //捕获 Exception，记日志，别抛出。这样单个订单处理失败，不会影响后续订单。
-                    log.error("处理订单异常", e);
-                }
-            }
-        }*/
-    }
-
 
     @Override
     public Result seckillVoucher(Long voucherId) {
         Long id = UserHolder.getUser().getId();
         long orderId = redisIdWork.nextId("order");
+
+       String stockKey="seckill:stock:"+voucherId;
+       String orderKey="seckill:order:"+voucherId;
         //1.执行lua脚本
         Long result = stringRedisTemplate.execute(
                 UNLOCK_SCRIPT,
-                Collections.emptyList(),
-                voucherId.toString(), id.toString(),String.valueOf(orderId)
+                Arrays.asList(stockKey,orderKey),   //key的list表
+                voucherId.toString(), id.toString()  //argv的list表
         );
-        //2.判断是否为0
-        if (result.intValue() != 0) {
-            //2.2 不为零，没有购买资格
-            return Result.fail(result.intValue() == 1 ? "库存不足" : "不能重复下单");
+
+
+        // 2. 根据 Lua 脚本返回值判断
+        if (result == null) {
+            return Result.fail("系统异常");
+        }
+        if (result == 1) {
+            return Result.fail("库存不足");
+        }
+        if (result == 2) {
+            return Result.fail("请勿重复下单");
         }
 
+        Long userId = UserHolder.getUser().getId();
+        // 3.发送消息到 MQ，异步创建订单（慢路径：耗时 DB 操作全部后移）
+        try {
+            VoucherOrder message = new VoucherOrder ();
+            message.setId(orderId);
+            message.setVoucherId(voucherId);
+            message.setUserId(userId);
+            rabbitTemplate.convertAndSend(
+                RabbitMQConfig.SECKILL_EXCHANGE,
+                RabbitMQConfig.SECKILL_KEY,
+                message);
+            } catch (Exception e) { // 3.1 发 MQ 失败：回滚 Redis 预扣，避免"扣了库存却没有订单"
+            stringRedisTemplate.opsForValue().increment( "seckill:stock:" + voucherId);
+            stringRedisTemplate.opsForSet().remove( "seckill:order:" + voucherId, userId.toString());
+            log.error( "发送秒杀消息到 MQ 失败, orderId: {}" , orderId, e);
+            return Result.fail( "系统繁忙，请稍后重试" );
+            }
 
-      /*  VoucherOrder voucherOrder = new VoucherOrder()
-                .setVoucherId(voucherId)
-                .setUserId(userId)
-                .setId(orderId);
-        orderTasks.add(voucherOrder);
-        */
-
-//强转获取代理对象
-        proxy = (IVoucherOrderService) AopContext.currentProxy();
-
-        //3.返回订单id
+//3.返回订单id
         return Result.ok(orderId);
     }
+
+
 
     public void handleVoucherOrder(VoucherOrder voucherOrder) {
         Long userId = voucherOrder.getUserId();
@@ -227,7 +134,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return;
         }
         try {
-            proxy.createVoucherOrder(voucherOrder);
+            // 获取当前代理对象，保证 createVoucherOrder 上的 @Transactional 生效
+            // （消费者线程没有 HTTP 入口的 AopContext 上下文，必须在这里自行获取）
+            ((IVoucherOrderService) AopContext.currentProxy()).createVoucherOrder(voucherOrder);
+
         } finally {
             //一定要释放锁
             lock.unlock();
@@ -255,13 +165,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .gt("stock", 0)
                 .update();
 
-       /* long orderId = redisIdWork.nextId("order");*/
 
-       /*     //5.将订单信息插入订单表
-            VoucherOrder voucherOrder = new VoucherOrder()
-                    .setVoucherId(voucherId)
-                    .setUserId(userId)
-                    .setId(orderId);*/
         //创建订单
         save(voucherOrder);
 
@@ -270,49 +174,4 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
 
 
-     /*public Result seckillVoucher(Long voucherId) {
-
-
-        //1.检查优惠卷时间****************************
-        SeckillVoucher voucher = seckillVoucherService.getById(voucherId);
-        //2.过期返回错误信息
-        if(voucher.getBeginTime().isAfter(LocalDateTime.now())){
-            return Result.fail("秒杀尚未开始");
-        }
-        if(voucher.getEndTime().isBefore(LocalDateTime.now())){
-            return Result.fail("秒杀已结束");
-        }
-        //3.未过期检查库存
-        if(voucher.getStock()<=0){
-            return Result.fail("库存不足");
-        }
-
-
-        Long userId = UserHolder.getUser().getId();
-
-
-       // SimpleRedisLock simpleRedisLock=new SimpleRedisLock("order"+userId,stringRedisTemplate);
-
-        RLock lock = redissonClient.getLock("lock_order:" + userId);
-
-        //上锁(无参失败不等待)
-        boolean success = lock.tryLock();
-
-        //上锁失败就返回错误信息
-        if(!success){
-            return Result.fail("不允许重复下单");
-        }
-
-        //上锁成功执行业务
-        try {
-            //获取代理对象(事务)
-            IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
-            return proxy.createVoucherOrder(voucherId);
-        } finally {
-            //释放锁
-            lock.unlock();
-        }
-
-    }
-*/
 }

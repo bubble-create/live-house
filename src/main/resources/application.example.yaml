@@ -20,6 +20,26 @@ spring:
         time-between-eviction-runs: 10s
   jackson:
     default-property-inclusion: non_null
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: admin
+    password: 123456
+    virtual-host: /
+      # ---------- 生产者可靠性 ----------
+    publisher-confirm-type: correlated                # 消息到达交换机后的异步确认
+      #confirmCallback 的 correlationData 参数可用
+    publisher-returns: true                        # 没有路由到任何队列
+    template:
+      mandatory: true                            # 匹配不到队列，触发 ReturnsCallback
+        # ---------- 消费者可靠性 ----------
+    listener:
+      simple:
+        concurrency: 2                          # 消费者并发数
+        prefetch: 1                             # 每个消费者一次最多预取 1 条
+
+
+
 mybatis-plus:
   type-aliases-package: com.hmdp.entity
 logging:
