@@ -2,6 +2,8 @@ package com.hmdp.service.impl;
 
 import com.hmdp.config.RabbitMQConfig;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.exception.SeckillException.BizException;
+import com.hmdp.exception.SeckillException.RetryableException;
 import com.hmdp.service.IVoucherOrderService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
@@ -24,8 +26,9 @@ import java.io.IOException;
 @Slf4j
 @Component
 public class SeckillOrderConsumer {
+
     @Resource
-private IVoucherOrderService voucherOrderService;
+    private IVoucherOrderService voucherOrderService;
 
     @RabbitListener(queues = RabbitMQConfig.SECKILL_QUEUE)
     public void onSeckillOrder (VoucherOrder message,
@@ -38,10 +41,18 @@ private IVoucherOrderService voucherOrderService;
          voucherOrderService.handleVoucherOrder(message);
          // 2.处理成功，确认消息（false：只确认当前这一条）
          channel.basicAck(deliveryTag, false );
+        } catch (BizException e) {//没库存
+            // 业务终态失败（如库存不足、重复购买）：不重试，确认掉或进死信记录
+            log.error("业务失败，不重试: {}", message, e);
+            channel.basicNack(deliveryTag, false, false); // false=不重回队列
+        } catch (RetryableException e) {
+            // 可重试失败（抢锁失败、DB 瞬时异常）：重回队列
+            log.warn("可重试失败，重新入队: {}", message, e);
+            channel.basicNack(deliveryTag, false, true);  // true=重回队列
         } catch (Exception e) {
-    log.error( "处理秒杀订单失败, 消息转入死信队列, message: {}" , message, e);
-         // 3.处理失败：不重回队列，直接进入死信队列
-            channel.basicNack(deliveryTag, false , false );
+            log.error("处理秒杀订单失败，消息转入死信队列，message: {}", message, e);
+            // 未分类异常不重回队列，直接进入死信队列
+            channel.basicNack(deliveryTag, false, false);
         }
 
     }

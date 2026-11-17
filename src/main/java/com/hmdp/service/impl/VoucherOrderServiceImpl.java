@@ -8,11 +8,14 @@ import com.hmdp.config.RabbitMQConfig;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.exception.SeckillException.BizException;
+import com.hmdp.exception.SeckillException.RetryableException;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisIdWork;
+import com.hmdp.utils.SeckillCorrelationData;
 import com.hmdp.utils.SimpleRedisLock;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -107,11 +110,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             message.setId(orderId);
             message.setVoucherId(voucherId);
             message.setUserId(userId);
+            // 携带上下文，供 confirm / return 回调异步失败时精准回滚
+            SeckillCorrelationData correlationData = new SeckillCorrelationData(orderId, voucherId, userId);
             rabbitTemplate.convertAndSend(
                 RabbitMQConfig.SECKILL_EXCHANGE,
                 RabbitMQConfig.SECKILL_KEY,
-                message);
-            } catch (Exception e) { // 3.1 发 MQ 失败：回滚 Redis 预扣，避免"扣了库存却没有订单"
+                message,
+                correlationData);
+            } catch (Exception e) { // 3.1 发 MQ 同步失败：回滚 Redis 预扣，避免"扣了库存却没有订单"
             stringRedisTemplate.opsForValue().increment( "seckill:stock:" + voucherId);
             stringRedisTemplate.opsForSet().remove( "seckill:order:" + voucherId, userId.toString());
             log.error( "发送秒杀消息到 MQ 失败, orderId: {}" , orderId, e);
@@ -128,16 +134,22 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long userId = voucherOrder.getUserId();
         //用redisson分布式锁，万一redis数据和数据库数据不一致
         RLock lock = redissonClient.getLock("lock:order:" + userId.toString());
-        boolean success = lock.tryLock();
-        if (!success ) {
-            log.error("不允许重复下单");
-            return;
+        boolean success ;
+        try {
+            // 不要用无参 tryLock()，它会立即返回；给个等待时间提高成功率
+            success = lock.tryLock(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RetryableException("获取锁被中断", e);
+        }
+        if (!success) {
+            // 关键：抛出异常，让消费者 NACK 并重回队列重试，而不是静默返回
+            throw new RetryableException("获取订单锁失败, userId=" + userId);
         }
         try {
             // 获取当前代理对象，保证 createVoucherOrder 上的 @Transactional 生效
             // （消费者线程没有 HTTP 入口的 AopContext 上下文，必须在这里自行获取）
             ((IVoucherOrderService) AopContext.currentProxy()).createVoucherOrder(voucherOrder);
-
         } finally {
             //一定要释放锁
             lock.unlock();
@@ -153,6 +165,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         int count = query().eq("user_id", userId).eq("voucher_id", voucherOrder.getVoucherId()).count();
 
         if (count > 0) {
+            //不用抛异常，直接ACK就当处理成功了，反正也买过了，而且也没有重复扣库存
             log.error("不可重复购买");
             return;
         }
@@ -164,7 +177,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 //再次判断库存是否大于零
                 .gt("stock", 0)
                 .update();
-
+        if(!success){
+            // 业务失败：库存不足，不应重试，抛业务异常让消费者 ACK/进死信
+            throw new BizException("库存不足，抢购失败, order=" + voucherOrder);
+        }
 
         //创建订单
         save(voucherOrder);

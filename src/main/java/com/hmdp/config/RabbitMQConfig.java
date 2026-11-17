@@ -1,5 +1,8 @@
 package com.hmdp.config;
 
+import com.hmdp.entity.VoucherOrder;
+import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.SeckillCorrelationData;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -7,6 +10,9 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import javax.annotation.Resource;
 
 /**
  * ClassName: RabbitMQConfig
@@ -19,6 +25,9 @@ import org.springframework.context.annotation.Configuration;
 @Slf4j
 @Configuration
 public class RabbitMQConfig {
+
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
 
     // 队列名称
     public static final String SECKILL_QUEUE = "seckill.order.queue";
@@ -100,23 +109,37 @@ public class RabbitMQConfig {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(converter);
         template.setMandatory(true);
-        // ========== 新增：取消消息持久化（delivery_mode=1，纯内存态） ==========
-        template.setBeforePublishPostProcessors(message -> {
-            message.getMessageProperties().setDeliveryMode(MessageDeliveryMode.NON_PERSISTENT);
-            return message;
-        });
-        // ==================================================================
-        // ack=false：消息没到达交换机（网络异常 / 交换机不存在）
+     
+        // ack=false：消息没到达交换机（网络异常 / 交换机不存在）——异步确认失败，回滚预扣
         template.setConfirmCallback((correlationData, ack, cause) -> {
             if (!ack) {
                 log.error("消息发送到交换机失败, cause: {}", cause);
+                if (correlationData instanceof SeckillCorrelationData) {
+                    SeckillCorrelationData data = (SeckillCorrelationData) correlationData;
+                    rollbackSeckill(data.getVoucherId(), data.getUserId());
+                }
             }
         });
         // 消息到达交换机、但没有匹配到任何队列时回调（Spring AMQP 2.2 API）
-        template.setReturnCallback((message, replyCode, replyText, exchange, routingKey) ->
-                log.error("消息未路由到队列, exchange: {}, routingKey: {}, replyCode: {}, replyText: {}",
-                        exchange, routingKey, replyCode, replyText));
+        template.setReturnCallback((message, replyCode, replyText, exchange, routingKey) -> {
+            log.error("消息未路由到队列, exchange: {}, routingKey: {}, replyCode: {}, replyText: {}",
+                    exchange, routingKey, replyCode, replyText);
+            Object body = converter.fromMessage(message);
+            if (body instanceof VoucherOrder) {
+                VoucherOrder vo = (VoucherOrder) body;
+                rollbackSeckill(vo.getVoucherId(), vo.getUserId());
+            }
+        });
         return template;
+    }
+
+    /**
+     * 消息投递失败补偿：回滚 Redis 预扣库存 + 移除防重集合标记
+     */
+    private void rollbackSeckill(Long voucherId, Long userId) {
+        stringRedisTemplate.opsForValue().increment(RedisConstants.SECKILL_STOCK_KEY + voucherId);
+        stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
+        log.error("秒杀消息投递失败，已回滚库存与防重标记, voucherId: {}, userId: {}", voucherId, userId);
     }
 
 }
