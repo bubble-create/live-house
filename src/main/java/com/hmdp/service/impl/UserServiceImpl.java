@@ -25,7 +25,6 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpSession;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -55,7 +54,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * @param session
      */
     @Override
-    public Result sendCode(String phone, HttpSession session) {
+    public Result sendCode(String phone) {
         //1.校验手机号
         if(RegexUtils.isPhoneInvalid(phone)){
             return Result.fail("手机号格式错误");
@@ -80,7 +79,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * @return
      */
     @Override
-    public Result login(LoginFormDTO loginForm, HttpSession session) {
+    public Result login(LoginFormDTO loginForm) {
         //****************1.验证手机号
         String phone=loginForm.getPhone();
         if(RegexUtils.isPhoneInvalid(phone)){
@@ -171,6 +170,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         String key=RedisConstants.USER_SIGN_KEY+userId+keyPreFix;
         int dayOfMonth = now.getDayOfMonth();
         //dayOfMonth：要读的位数。     .valueAt(0):表示从第 0 位开始读。
+        //① bitField 一次读出"从第 0 位开始、共 dayOfMonth 位"，得到一个十进制数
+
         List<Long> list = stringRedisTemplate.opsForValue().bitField(key, BitFieldSubCommands.create().get(BitFieldSubCommands.BitFieldType.unsigned(dayOfMonth)).valueAt(0));
 
         if(list==null||list.isEmpty()){

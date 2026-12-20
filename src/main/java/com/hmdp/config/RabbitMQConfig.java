@@ -82,6 +82,9 @@ public class RabbitMQConfig {
         return new DirectExchange(SECKILL_DLX_EXCHANGE);
     }
 
+    /**
+     * 4.死信队列：持久化
+     */
     @Bean
     public Queue seckillDlxQueue() {
         return QueueBuilder.durable(SECKILL_DLX_QUEUE).build();
@@ -124,6 +127,7 @@ public class RabbitMQConfig {
         template.setReturnCallback((message, replyCode, replyText, exchange, routingKey) -> {
             log.error("消息未路由到队列, exchange: {}, routingKey: {}, replyCode: {}, replyText: {}",
                     exchange, routingKey, replyCode, replyText);
+                    //fromMessage：将消息体转换为 Java 对象，用于回滚预扣库存
             Object body = converter.fromMessage(message);
             if (body instanceof VoucherOrder) {
                 VoucherOrder vo = (VoucherOrder) body;

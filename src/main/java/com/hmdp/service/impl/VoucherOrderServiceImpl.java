@@ -2,7 +2,6 @@ package com.hmdp.service.impl;
 
 import ch.qos.logback.core.util.TimeUtil;
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.db.nosql.redis.RedisDS;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.config.RabbitMQConfig;
 import com.hmdp.dto.Result;
@@ -24,7 +23,6 @@ import org.redisson.api.RedissonClient;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;

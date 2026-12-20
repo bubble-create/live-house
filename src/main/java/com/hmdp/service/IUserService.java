@@ -7,7 +7,6 @@ import com.hmdp.entity.User;
 import com.hmdp.utils.RedisConstants;
 
 import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpSession;
 
 /**
  * <p>
@@ -26,7 +25,7 @@ public interface IUserService extends IService<User> {
      * @param session
      * @return
      */
-    Result sendCode(String phone, HttpSession session);
+    Result sendCode(String phone);
 
 
     /**
@@ -36,7 +35,7 @@ public interface IUserService extends IService<User> {
      * @param session
      * @return
      */
-    Result login(LoginFormDTO loginForm, HttpSession session);
+    Result login(LoginFormDTO loginForm);
 
    public Result logout(HttpServletRequest request);
 

@@ -43,28 +43,26 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
 
         String key=RedisConstants.CACHE_SHOP_TYPE_KEY;
 
-
-        //1.根据id查询redis是否有相应缓存
+        //1. 查 Redis
         List<String> shopListJson = stringRedisTemplate.opsForList().range(key, 0, -1);
-        //2.如果有，直接取出来
         if(CollectionUtil.isNotEmpty(shopListJson)){
-            //记得加toString();****************
-            List<ShopType> shopTypeList = JSONUtil.toList(shopListJson.toString(), ShopType.class);
+            List<ShopType> shopTypeList = shopListJson.stream()
+                    .map(json -> JSONUtil.toBean(json, ShopType.class))
+                    .collect(Collectors.toList());
             //排序
-              Collections.sort(shopTypeList,(((o1, o2) -> o1.getSort() - o2.getSort())));
+            Collections.sort(shopTypeList,(((o1, o2) -> o1.getSort() - o2.getSort())));
             return Result.ok(shopTypeList);
         }
-        //3.没有就查询数据库（query()）
-        List<ShopType> shopTypeList1 = query().orderByAsc("sort").list();
 
+        //2. 查数据库（query()）
+        List<ShopType> shopTypeList1 = query().orderByAsc("sort").list();
 
         //**************判断查询结果
         if (CollectionUtil.isEmpty(shopTypeList1)){
             return Result.fail("商铺类型不存在...");
         }
 
-        //3.1并存入redis()
-             //shopTypeList1先转成string类型的
+        //3. 写回 Redis
         List<String> shopListJson2 = shopTypeList1.stream()
                 .map(shopType -> JSONUtil.toJsonStr(shopType))
                 .collect(Collectors.toList());

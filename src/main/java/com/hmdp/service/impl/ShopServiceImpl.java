@@ -61,7 +61,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     public Result queryShopById(Long id){
         //解决缓存穿透问题（在redis中存null值（带引号）
        /* return queryPassThrough(id);*/
-        Shop shop=cacheClient.queryWithPassThrough(RedisConstants.CACHE_SHOP_KEY,id,Shop.class,this::getById,10L,TimeUnit.SECONDS);
+        Shop shop=cacheClient.queryWithLogicalExpire(RedisConstants.CACHE_SHOP_KEY,id,Shop.class,this::getById,RedisConstants.CACHE_SHOP_TTL,TimeUnit.MINUTES);
 
         //互斥锁解决缓存击穿
         /*Shop shop= queryWithMutex(id);*/
@@ -287,9 +287,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         //2.根据redis查询 GEO的店铺数据(5km以内)
         String key=RedisConstants.SHOP_GEO_KEY+typeId;
-        GeoResults<RedisGeoCommands.GeoLocation<String>> records = stringRedisTemplate.opsForGeo().search(key, GeoReference.fromCoordinate(x, y),
-                new Distance(5000),
-                RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().limit(end));
+        GeoResults<RedisGeoCommands.GeoLocation<String>> records = stringRedisTemplate.opsForGeo()
+                .search(key, 
+                        GeoReference.fromCoordinate(x, y),
+                        new Distance(5000),             // 半径 5km
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                                .includeDistance()        // 返回距离
+                                .limit(end));                // 取前 end 条
 
 
         if(records==null){

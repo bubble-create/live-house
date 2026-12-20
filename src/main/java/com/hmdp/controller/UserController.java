@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpSession;
+
 
 /**
  * <p>
@@ -40,8 +40,8 @@ public class UserController {
      * 发送手机验证码
      */
     @PostMapping("/code")
-    public Result sendCode(@RequestParam("phone") String phone, HttpSession session) {
-        userService.sendCode(phone,session);
+    public Result sendCode(@RequestParam("phone") String phone) {
+        userService.sendCode(phone);
         return Result.ok("短信验证码发送成功");
     }
 
@@ -50,9 +50,9 @@ public class UserController {
      * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
      */
     @PostMapping("/login")
-    public Result login(@RequestBody LoginFormDTO loginForm, HttpSession session){
+    public Result login(@RequestBody LoginFormDTO loginForm){
         // TODO 实现登录功能
-       return userService.login(loginForm,session);
+       return userService.login(loginForm);
         //return Result.ok("登陆成功");
     }
     /**

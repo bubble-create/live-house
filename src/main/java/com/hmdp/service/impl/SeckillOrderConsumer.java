@@ -48,6 +48,7 @@ public class SeckillOrderConsumer {
         } catch (RetryableException e) {
             // 可重试失败（抢锁失败、DB 瞬时异常）：重回队列
             log.warn("可重试失败，重新入队: {}", message, e);
+            //deliveryTag:当前消息编号  false：只处理这一条    
             channel.basicNack(deliveryTag, false, true);  // true=重回队列
         } catch (Exception e) {
             log.error("处理秒杀订单失败，消息转入死信队列，message: {}", message, e);
