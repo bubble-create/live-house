@@ -13,8 +13,8 @@ import javax.servlet.http.HttpServletRequest;
  *  服务类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author 小卜
+ * @since 2026-12-22
  */
 public interface IUserService extends IService<User> {
 

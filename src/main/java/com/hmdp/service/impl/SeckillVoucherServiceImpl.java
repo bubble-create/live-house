@@ -18,8 +18,8 @@ import java.time.LocalDateTime;
  * 秒杀优惠券表，与优惠券是一对一关系 服务实现类
  * </p>
  *
- * @author 虎哥
- * @since 2022-01-04
+ * @author 小卜
+ * @since 2026-01-04
  */
 @Service
 public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper, SeckillVoucher> implements ISeckillVoucherService {

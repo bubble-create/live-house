@@ -24,8 +24,8 @@ import java.util.stream.Collectors;
  *  服务实现类
  * </p>
  *
- * @author Bu.
- * @since 2021-12-22
+ * @author 小卜
+ * @since 2026-12-22
  */
 @Service
 public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> implements IShopTypeService {

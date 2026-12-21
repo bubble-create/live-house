@@ -18,7 +18,7 @@ import java.util.List;
  * </p>
  *
  * @author 小卜
- * @since 2021-12-22   2026-8-28
+ * @since 2026-12-22   2026-8-28
  */
 @RestController
 @RequestMapping("/shop-type")
